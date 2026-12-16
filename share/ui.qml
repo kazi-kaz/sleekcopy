@@ -15,6 +15,15 @@ ShellRoot {
     readonly property string runDir: Quickshell.env("SLEEKCOPY_RUN") || ""
     readonly property string colorsPath: Quickshell.env("SLEEKCOPY_COLORS") || ""
     readonly property string fontFamily: Quickshell.env("SLEEKCOPY_FONT") || "JetBrainsMono Nerd Font"
+    // How solid the window is; lower lets more of Hyprland's blur show through.
+    readonly property real cardOpacity: {
+        var v = parseFloat(Quickshell.env("SLEEKCOPY_OPACITY") || "")
+        return (v >= 0 && v <= 1) ? v : 0.55
+    }
+    readonly property int cornerRadius: {
+        var v = parseInt(Quickshell.env("SLEEKCOPY_RADIUS") || "")
+        return v >= 0 ? v : 12
+    }
 
     property bool shown: false
     property bool loaded: false
@@ -171,8 +180,8 @@ ShellRoot {
             anchors.centerIn: parent
             width: Math.min(680, parent.width - 80)
             height: Math.min(640, parent.height - 120)
-            radius: 18
-            color: root.withAlpha(root.colors.background, 0.88)
+            radius: root.cornerRadius
+            color: root.withAlpha(root.colors.background, root.cardOpacity)
             border.width: 2
             border.color: root.colors.primary
 
@@ -189,10 +198,10 @@ ShellRoot {
                 id: searchBox
                 anchors { top: parent.top; left: parent.left; right: parent.right; margins: 14 }
                 height: 44
-                radius: 12
-                color: root.colors.surface_container
-                border.width: search.activeFocus ? 1 : 0
-                border.color: root.colors.outline
+                radius: Math.max(0, root.cornerRadius - 4)
+                color: root.withAlpha(root.colors.surface_container_high, 0.45)
+                border.width: 1
+                border.color: root.withAlpha(root.colors.primary, search.activeFocus ? 0.45 : 0.2)
 
                 Text {
                     id: searchIcon
@@ -289,10 +298,10 @@ ShellRoot {
                 keyNavigationEnabled: false
 
                 highlight: Rectangle {
-                    radius: 12
-                    color: root.colors.surface_container_high
+                    radius: Math.max(0, root.cornerRadius - 4)
+                    color: root.withAlpha(root.colors.primary, 0.16)
                     border.width: 1
-                    border.color: root.withAlpha(root.colors.primary, 0.6)
+                    border.color: root.withAlpha(root.colors.primary, 0.5)
                 }
 
                 delegate: Item {
@@ -332,8 +341,8 @@ ShellRoot {
                         anchors { left: parent.left; leftMargin: 10; verticalCenter: parent.verticalCenter }
                         width: 172
                         height: 98
-                        radius: 9
-                        color: root.colors.surface_container
+                        radius: Math.max(0, root.cornerRadius - 6)
+                        color: root.withAlpha(root.colors.surface_container_high, 0.4)
 
                         Image {
                             anchors.fill: parent

@@ -46,6 +46,8 @@ Usage:
 Environment:
   SLEEKCOPY_COLORS   colours JSON (default: ~/.config/sleekcopy/colors.json from matugen)
   SLEEKCOPY_FONT     font for the window (default: JetBrainsMono Nerd Font)
+  SLEEKCOPY_OPACITY  how solid the window is, 0 to 1 (default: 0.55)
+  SLEEKCOPY_RADIUS   corner rounding (default: 12)
 EOF
 }
 

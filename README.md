@@ -35,7 +35,7 @@ hl.layer_rule({
     name = "blur-sleekcopy",
     match = { namespace = "sleekcopy" },
     blur = true,
-    ignore_alpha = 0.5,
+    ignore_alpha = 0.2,
 })
 ```
 
@@ -56,6 +56,21 @@ output_path = '~/.config/sleekcopy/colors.json'
 
 The window updates as soon as the file changes. Until that file exists,
 sleekcopy uses ML4W's colours if they're there, otherwise a built-in dark theme.
+
+## Look
+
+The window is see-through so Hyprland's blur shows behind it, like your other
+blurred windows. Tune it with environment variables on the daemon line:
+
+```lua
+hl.exec_cmd("env SLEEKCOPY_OPACITY=0.45 SLEEKCOPY_RADIUS=10 ~/.local/bin/sleekcopy daemon")
+```
+
+| Variable | Default | |
+|---|---|---|
+| `SLEEKCOPY_OPACITY` | `0.55` | How solid the window is (0 to 1) |
+| `SLEEKCOPY_RADIUS` | `12` | Corner rounding, to match Hyprland's `rounding` |
+| `SLEEKCOPY_FONT` | `JetBrainsMono Nerd Font` | Font |
 
 ## Keys
 
