@@ -1,0 +1,233 @@
+#!/usr/bin/env bash
+# sleekcopy: a clipboard history for Hyprland with image previews.
+# cliphist stores the history; a Quickshell window shows it.
+#
+#   sleekcopy                 open or close the clipboard window
+#   sleekcopy daemon          start recording the clipboard and the window (run at login)
+#   sleekcopy stop            stop everything sleekcopy started
+#   sleekcopy wipe            delete the whole history
+set -uo pipefail
+
+VERSION="0.1.0"
+
+self=$(readlink -f "${BASH_SOURCE[0]}")
+self_dir=$(dirname "$self")
+run_dir="${XDG_RUNTIME_DIR:-/tmp}/sleekcopy"
+cache_dir="${XDG_CACHE_HOME:-$HOME/.cache}/sleekcopy/images"
+config_dir="${XDG_CONFIG_HOME:-$HOME/.config}/sleekcopy"
+
+die() {
+    printf 'sleekcopy: %s\n' "$*" >&2
+    if command -v notify-send >/dev/null; then
+        notify-send -a sleekcopy "sleekcopy" "$*" 2>/dev/null
+    fi
+    exit 1
+}
+
+need() {
+    command -v "$1" >/dev/null || die "$1 is not installed"
+}
+
+usage() {
+    cat <<EOF
+sleekcopy $VERSION
+
+Usage:
+  sleekcopy                 open or close the clipboard window
+  sleekcopy show | hide     open or close it explicitly
+  sleekcopy daemon          start recording the clipboard and the window (run at login)
+  sleekcopy stop            stop everything sleekcopy started
+  sleekcopy wipe            delete the whole history
+
+  sleekcopy entries         print the history (used by the window)
+  sleekcopy copy ID         copy an entry back to the clipboard
+  sleekcopy delete ID       remove an entry
+
+Environment:
+  SLEEKCOPY_COLORS   colours JSON (default: ~/.config/sleekcopy/colors.json from matugen)
+  SLEEKCOPY_FONT     font for the window (default: JetBrainsMono Nerd Font)
+EOF
+}
+
+find_qml() {
+    local dir
+    for dir in "${SLEEKCOPY_SHARE:-}" "$self_dir/share" \
+        "${XDG_DATA_HOME:-$HOME/.local/share}/sleekcopy" /usr/share/sleekcopy; do
+        if [[ -n $dir && -f $dir/ui.qml ]]; then
+            printf '%s\n' "$dir/ui.qml"
+            return 0
+        fi
+    done
+    return 1
+}
+
+# The first colours file that exists; matugen writes ~/.config/sleekcopy/colors.json.
+colors_file() {
+    local f
+    for f in "${SLEEKCOPY_COLORS:-}" "$config_dir/colors.json" \
+        "$HOME/.local/share/ml4w-dotfiles-settings/colors/colors.json"; do
+        if [[ -n $f && -f $f ]]; then
+            printf '%s\n' "$f"
+            return 0
+        fi
+    done
+    printf '%s\n' "$config_dir/colors.json"
+}
+
+pid_alive() {
+    # $1: pid file, $2: text the process's command line must contain
+    local pid
+    [[ -f $1 ]] || return 1
+    pid=$(<"$1")
+    [[ $pid =~ ^[0-9]+$ ]] || return 1
+    tr '\0' ' ' 2>/dev/null <"/proc/$pid/cmdline" | grep -qF -- "$2"
+}
+
+ui_running() {
+    pid_alive "$run_dir/ui.pid" "ui.qml"
+}
+
+start_ui() {
+    local qml
+    need quickshell
+    qml=$(find_qml) || die "ui.qml not found; run install.sh"
+    mkdir -p "$run_dir"
+    [[ -f $run_dir/toggle ]] || : >"$run_dir/toggle"
+    SLEEKCOPY_BIN="$self" \
+    SLEEKCOPY_RUN="$run_dir" \
+    SLEEKCOPY_COLORS="$(colors_file)" \
+        setsid quickshell -p "$qml" </dev/null >"$run_dir/ui.log" 2>&1 &
+    printf '%s\n' "$!" >"$run_dir/ui.pid"
+}
+
+start_watchers() {
+    need wl-paste
+    need cliphist
+    mkdir -p "$run_dir"
+    # Another clipboard recorder (from your dotfiles, say) feeds the same
+    # cliphist history, so starting a second one would store everything twice.
+    if pgrep -f 'wl-paste.*--watch cliphist' >/dev/null; then
+        printf 'sleekcopy: cliphist is already recording the clipboard; using that\n' >&2
+        return 0
+    fi
+    setsid wl-paste --type text --watch cliphist store </dev/null >/dev/null 2>&1 &
+    printf '%s\n' "$!" >"$run_dir/watch-text.pid"
+    setsid wl-paste --type image --watch cliphist store </dev/null >/dev/null 2>&1 &
+    printf '%s\n' "$!" >"$run_dir/watch-image.pid"
+}
+
+daemon() {
+    start_watchers
+    ui_running || start_ui
+}
+
+stop() {
+    local f
+    for f in "$run_dir"/ui.pid "$run_dir"/watch-text.pid "$run_dir"/watch-image.pid; do
+        [[ -f $f ]] || continue
+        if pid_alive "$f" "ui.qml" || pid_alive "$f" "cliphist"; then
+            kill "$(<"$f")" 2>/dev/null
+        fi
+        rm -f "$f"
+    done
+}
+
+# Tells the running window to show, hide or toggle. The window watches this file.
+signal() {
+    if ! ui_running; then
+        start_ui
+        # Give the window a moment to load before it is told to open.
+        sleep 0.4
+    fi
+    printf '%s %s\n' "$1" "$(date +%s%N)" >"$run_dir/toggle"
+}
+
+# Matches cliphist's preview for images, e.g. "[[ binary data 1.2 MiB png 1920x1080 ]]".
+image_re='^\[\[ binary data (.+) ([a-z0-9]+) ([0-9]+x[0-9]+) \]\]$'
+
+line_for() {
+    cliphist list | awk -F'\t' -v id="$1" '$1 == id { print; exit }'
+}
+
+# One line per entry, newest first:
+#   text  <TAB> id <TAB> preview
+#   image <TAB> id <TAB> cached file <TAB> description
+entries() {
+    need cliphist
+    mkdir -p "$cache_dir"
+    local id preview file
+    declare -A keep=()
+    while IFS=$'\t' read -r id preview; do
+        [[ -n $id ]] || continue
+        if [[ $preview =~ $image_re ]]; then
+            local size=${BASH_REMATCH[1]} fmt=${BASH_REMATCH[2]} dims=${BASH_REMATCH[3]}
+            file="$cache_dir/$id.$fmt"
+            if [[ ! -s $file ]]; then
+                printf '%s\t%s\n' "$id" "$preview" | cliphist decode >"$file" 2>/dev/null || rm -f "$file"
+            fi
+            keep[$id]=1
+            [[ -s $file ]] && printf 'image\t%s\t%s\t%s · %s · %s\n' "$id" "$file" "${fmt^^}" "${dims/x/ × }" "$size"
+        else
+            printf 'text\t%s\t%s\n' "$id" "$preview"
+        fi
+    done < <(cliphist -preview-width 300 list 2>/dev/null)
+
+    # Drop cached images whose entries are gone.
+    for file in "$cache_dir"/*; do
+        [[ -e $file ]] || continue
+        id=$(basename "$file")
+        id=${id%%.*}
+        [[ -n ${keep[$id]:-} ]] || rm -f "$file"
+    done
+}
+
+copy() {
+    local line preview
+    need cliphist
+    need wl-copy
+    line=$(line_for "$1")
+    [[ -n $line ]] || die "no clipboard entry $1"
+    preview=${line#*$'\t'}
+    if [[ $preview =~ $image_re ]]; then
+        local fmt=${BASH_REMATCH[2]}
+        [[ $fmt == jpg ]] && fmt=jpeg
+        printf '%s\n' "$line" | cliphist decode | wl-copy --type "image/$fmt"
+    else
+        printf '%s\n' "$line" | cliphist decode | wl-copy
+    fi
+}
+
+delete() {
+    local line
+    need cliphist
+    line=$(line_for "$1")
+    [[ -n $line ]] || return 0
+    printf '%s\n' "$line" | cliphist delete
+    rm -f "$cache_dir/$1".*
+}
+
+wipe() {
+    need cliphist
+    cliphist wipe
+    rm -rf "$cache_dir"
+    printf 'Clipboard history deleted.\n'
+}
+
+case ${1:-toggle} in
+    -h | --help | help) usage ;;
+    -v | --version) printf 'sleekcopy %s\n' "$VERSION" ;;
+    toggle | show | hide) signal "${1:-toggle}" ;;
+    daemon) daemon ;;
+    stop) stop ;;
+    entries) entries ;;
+    copy)
+        [[ $# -ge 2 ]] || die "usage: sleekcopy copy ID"
+        copy "$2"
+        ;;
+    delete)
+        [[ $# -ge 2 ]] || die "usage: sleekcopy delete ID"
+        delete "$2"
+        ;;
+    wipe) wipe ;;
+    *) die "unknown command: $1 (see sleekcopy --help)" ;;
+esac
