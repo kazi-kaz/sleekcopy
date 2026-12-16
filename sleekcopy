@@ -206,11 +206,34 @@ delete() {
     rm -f "$cache_dir/$1".*
 }
 
+# cliphist's database, unless -db-path is set in its config.
+cliphist_db() {
+    printf '%s\n' "${XDG_CACHE_HOME:-$HOME/.cache}/cliphist/db"
+}
+
+human_size() {
+    numfmt --to=iec-i --suffix=B --format='%.1f' "$1" 2>/dev/null || printf '%s bytes' "$1"
+}
+
 wipe() {
     need cliphist
+    local db total images bytes=0
+    db=$(cliphist_db)
+    total=$(cliphist list 2>/dev/null | wc -l)
+    images=$(cliphist list 2>/dev/null | grep -cE $'\t\\[\\[ binary data ')
+    [[ -f $db ]] && bytes=$(stat -c %s "$db")
+    if [[ -d $cache_dir ]]; then
+        bytes=$((bytes + $(du -sb "$cache_dir" | cut -f1)))
+    fi
+
     cliphist wipe
     rm -rf "$cache_dir"
-    printf 'Clipboard history deleted.\n'
+    # cliphist's database file keeps its size after a wipe; removing it frees the
+    # space, and cliphist creates a fresh one on the next copy.
+    [[ -f $db ]] && rm -f "$db"
+
+    printf 'Deleted %s entries (%s images, %s text) and freed %s.\n' \
+        "$total" "$images" "$((total - images))" "$(human_size "$bytes")"
 }
 
 case ${1:-toggle} in
