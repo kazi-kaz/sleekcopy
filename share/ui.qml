@@ -20,6 +20,8 @@ ShellRoot {
     property bool loaded: false
     property var entries: []
     property string query: ""
+    // Last pointer position over the list, so hover only selects when the mouse really moves.
+    property point lastPointer: Qt.point(-1, -1)
 
     // ---------------- colours (matugen) ----------------
     FileView {
@@ -274,8 +276,15 @@ ShellRoot {
                 spacing: 4
                 model: root.filtered
                 currentIndex: 0
-                highlightMoveDuration: 90
+                highlightMoveDuration: 120
+                highlightMoveVelocity: -1
                 highlightFollowsCurrentItem: true
+                // Scroll early, keeping a row of context above and below the selection.
+                highlightRangeMode: ListView.ApplyRange
+                preferredHighlightBegin: 60
+                preferredHighlightEnd: height - 60
+                // Build rows ahead of time so the list knows their sizes before it scrolls to them.
+                cacheBuffer: 1500
                 boundsBehavior: Flickable.StopAtBounds
                 keyNavigationEnabled: false
 
@@ -293,14 +302,23 @@ ShellRoot {
                     readonly property bool isImage: modelData.kind === "image"
 
                     width: ListView.view.width
-                    height: isImage ? 116 : textBody.implicitHeight + 28
+                    // Fixed heights keep scrolling steady.
+                    height: isImage ? 116 : 62
 
                     MouseArea {
                         anchors.fill: parent
                         hoverEnabled: true
                         acceptedButtons: Qt.LeftButton | Qt.MiddleButton
                         cursorShape: Qt.PointingHandCursor
-                        onEntered: list.currentIndex = row.index
+                        // Keyboard scrolling moves rows under a resting pointer; only follow
+                        // the pointer when it actually moves.
+                        onPositionChanged: (mouse) => {
+                            var g = mapToGlobal(mouse.x, mouse.y)
+                            if (g.x !== root.lastPointer.x || g.y !== root.lastPointer.y) {
+                                root.lastPointer = g
+                                list.currentIndex = row.index
+                            }
+                        }
                         onClicked: (mouse) => {
                             if (mouse.button === Qt.MiddleButton) root.deleteEntry(row.modelData)
                             else root.copyEntry(row.modelData)
